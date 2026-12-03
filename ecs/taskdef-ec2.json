@@ -1,0 +1,37 @@
+{
+  "family": "ecs-demo-ec2",
+  "networkMode": "bridge",
+  "requiresCompatibilities": ["EC2"],
+  "executionRoleArn": "arn:aws:iam::<ACCOUNT_ID>:role/ecsTaskExecutionRole",
+  "containerDefinitions": [
+    {
+      "name": "web",
+      "image": "<ACCOUNT_ID>.dkr.ecr.<REGION>.amazonaws.com/ecs-demo-app:v1",
+      "essential": true,
+      "cpu": 256,
+      "memoryReservation": 128,
+      "memory": 256,
+      "portMappings": [
+        { "containerPort": 8080, "hostPort": 0, "protocol": "tcp" }
+      ],
+      "environment": [
+        { "name": "APP_MESSAGE", "value": "Hola desde ECS sobre EC2" }
+      ],
+      "healthCheck": {
+        "command": ["CMD-SHELL", "wget -qO- http://localhost:8080/health || exit 1"],
+        "interval": 15,
+        "timeout": 5,
+        "retries": 3,
+        "startPeriod": 10
+      },
+      "logConfiguration": {
+        "logDriver": "awslogs",
+        "options": {
+          "awslogs-group": "/ecs/ecs-demo-app",
+          "awslogs-region": "<REGION>",
+          "awslogs-stream-prefix": "ec2"
+        }
+      }
+    }
+  ]
+}
