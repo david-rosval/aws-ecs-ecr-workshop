@@ -57,7 +57,9 @@ La página de la app muestra **qué tarea respondió** (task id, AZ, launch type
 | **Cuenta AWS + usuario IAM con perfil de CLI** | — | Ver [1.1](#11-usuario-iam-y-perfil-de-cli) |
 
 ```bash
+# Clonar el repositorio del workshop
 git clone https://github.com/david-rosval/aws-ecs-ecr-workshop.git
+# Entrar a la carpeta del proyecto
 cd aws-ecs-ecr-workshop
 ```
 
@@ -69,7 +71,9 @@ cd aws-ecs-ecr-workshop
 regístralas como perfil:
 
 ```bash
+# Registrar las access keys de tu usuario IAM en un perfil de la CLI
 aws configure --profile TU_PERFIL
+# Verificar el perfil: muestra tu número de cuenta y el ARN de tu usuario
 aws sts get-caller-identity --profile TU_PERFIL
 ```
 
@@ -89,6 +93,7 @@ Confírmala en [settings.aws.com](https://settings.aws.com) → **Project** → 
 ### 1.3 Verifica tu plan y tus créditos
 
 ```bash
+# Ver el plan de la cuenta (FREE/PAID), su estado y los créditos restantes
 aws freetier get-account-plan-state --profile TU_PERFIL --region us-east-1
 ```
 
@@ -97,6 +102,7 @@ Debe mostrar `"accountPlanType": "FREE"`, `"accountPlanStatus": "ACTIVE"` y tus 
 Tipos de instancia que el plan Free deja lanzar (los demás fallan con `not eligible for Free Tier`):
 
 ```bash
+# Listar los tipos de instancia EC2 que el plan Free permite lanzar en tu región
 aws ec2 describe-instance-types --filters Name=free-tier-eligible,Values=true --query "InstanceTypes[].InstanceType" --profile TU_PERFIL --region us-east-2
 ```
 
@@ -145,10 +151,15 @@ Dentro de ECS lee el **Task Metadata Endpoint v4** (`$ECS_CONTAINER_METADATA_URI
 En local muestra `LOCAL`. Atiende `SIGTERM` (lo envía ECS al parar una tarea) para cerrar sin cortar peticiones.
 
 ```bash
+# Entrar a la carpeta de la app
 cd app
+# Ejecutar los tests (node:test, sin dependencias)
 npm test
+# Volver a la raíz del repo
 cd ..
+# Construir la imagen v1 para x86_64 y sin attestations
 docker build --platform linux/amd64 --provenance=false -t ecs-demo-app:v1 app
+# Ejecutar el contenedor en local en el puerto 8080
 docker run --rm -p 8080:8080 ecs-demo-app:v1
 ```
 
@@ -168,6 +179,7 @@ Abre http://localhost:8080 (Ctrl+C para parar).
 ### 1.1 Crear el repositorio
 
 ```bash
+# Crear el repositorio privado con escaneo al hacer push y tags inmutables
 aws ecr create-repository --repository-name ecs-demo-app --image-scanning-configuration scanOnPush=true --image-tag-mutability IMMUTABLE --profile TU_PERFIL --region us-east-2
 ```
 
@@ -179,6 +191,7 @@ El URI del repo tiene esta forma: `TU_CUENTA.dkr.ecr.us-east-2.amazonaws.com/ecs
 ### 1.2 Lifecycle policy (limpieza automática)
 
 ```bash
+# Aplicar la lifecycle policy que limpia las imágenes antiguas
 aws ecr put-lifecycle-policy --repository-name ecs-demo-app --lifecycle-policy-text file://ecs/ecr-lifecycle-policy.json --profile TU_PERFIL --region us-east-2
 ```
 
@@ -188,10 +201,15 @@ solo las 5 más recientes. Sin esto el repo crece para siempre y pagas el almace
 ### 1.3 Login, build y push
 
 ```bash
+# Autenticar Docker contra tu registro de ECR (el token dura 12 h)
 aws ecr get-login-password --profile TU_PERFIL --region us-east-2 | docker login --username AWS --password-stdin TU_CUENTA.dkr.ecr.us-east-2.amazonaws.com
+# Construir la imagen v1 con el nombre completo del repositorio de ECR
 docker build --platform linux/amd64 --provenance=false -t TU_CUENTA.dkr.ecr.us-east-2.amazonaws.com/ecs-demo-app:v1 app
+# Subir v1 a ECR
 docker push TU_CUENTA.dkr.ecr.us-east-2.amazonaws.com/ecs-demo-app:v1
+# Construir v2 (la misma app con APP_VERSION=v2: color verde)
 docker build --platform linux/amd64 --provenance=false --build-arg APP_VERSION=v2 -t TU_CUENTA.dkr.ecr.us-east-2.amazonaws.com/ecs-demo-app:v2 app
+# Subir v2 a ECR (solo se suben las capas nuevas)
 docker push TU_CUENTA.dkr.ecr.us-east-2.amazonaws.com/ecs-demo-app:v2
 ```
 
@@ -202,7 +220,9 @@ docker push TU_CUENTA.dkr.ecr.us-east-2.amazonaws.com/ecs-demo-app:v2
 ### 1.4 Ver las imágenes y el escaneo
 
 ```bash
+# Listar las imágenes del repo con su tag, tamaño y fecha de push
 aws ecr describe-images --repository-name ecs-demo-app --query "imageDetails[].[imageTags[0],imageSizeInBytes,imagePushedAt]" --output table --profile TU_PERFIL --region us-east-2
+# Ver cuántas vulnerabilidades de cada severidad tiene v1
 aws ecr describe-image-scan-findings --repository-name ecs-demo-app --image-id imageTag=v1 --query "imageScanFindings.findingSeverityCounts" --profile TU_PERFIL --region us-east-2
 ```
 
@@ -223,7 +243,9 @@ O en la consola: **ECR → Private registry → Repositories → ecs-demo-app �
 No es el rol que usa **tu código**; ese es el *task role*.
 
 ```bash
+# Crear el rol que ECS (ecs-tasks) asume para arrancar tus tareas
 aws iam create-role --role-name ecsTaskExecutionRole --assume-role-policy-document "{\"Version\":\"2012-10-17\",\"Statement\":[{\"Effect\":\"Allow\",\"Principal\":{\"Service\":\"ecs-tasks.amazonaws.com\"},\"Action\":\"sts:AssumeRole\"}]}" --profile TU_PERFIL --region us-east-2
+# Darle la política gestionada para descargar de ECR y enviar logs
 aws iam attach-role-policy --role-name ecsTaskExecutionRole --policy-arn arn:aws:iam::aws:policy/service-role/AmazonECSTaskExecutionRolePolicy --profile TU_PERFIL --region us-east-2
 ```
 
@@ -232,7 +254,9 @@ aws iam attach-role-policy --role-name ecsTaskExecutionRole --policy-arn arn:aws
 **Log group con retención de 1 día.** La política del rol de ejecución no permite crear log groups, así que lo creamos antes:
 
 ```bash
+# Crear el log group donde irán los logs de los contenedores
 aws logs create-log-group --log-group-name /ecs/ecs-demo-app --profile TU_PERFIL --region us-east-2
+# Guardar los logs solo 1 día (por defecto se guardan para siempre)
 aws logs put-retention-policy --log-group-name /ecs/ecs-demo-app --retention-in-days 1 --profile TU_PERFIL --region us-east-2
 ```
 
@@ -242,10 +266,15 @@ aws logs put-retention-policy --log-group-name /ecs/ecs-demo-app --retention-in-
 - `ecs-demo-tasks`: **solo** acepta tráfico desde el ALB, en el puerto 8080 (Fargate) y en el rango dinámico 32768–65535 (EC2).
 
 ```bash
+# Obtener el ID de la VPC por defecto (TU_VPC)
 aws ec2 describe-vpcs --filters Name=isDefault,Values=true --query "Vpcs[0].VpcId" --output text --profile TU_PERFIL --region us-east-2
+# Crear el security group del ALB (devuelve SG_ALB)
 aws ec2 create-security-group --group-name ecs-demo-alb --description "ALB ecs-demo" --vpc-id TU_VPC --profile TU_PERFIL --region us-east-2
+# Crear el security group de las tareas y de la instancia EC2 (devuelve SG_TASKS)
 aws ec2 create-security-group --group-name ecs-demo-tasks --description "Tareas y EC2 de ecs-demo" --vpc-id TU_VPC --profile TU_PERFIL --region us-east-2
+# Abrir los puertos 80 y 8080 del ALB a Internet
 aws ec2 authorize-security-group-ingress --group-id SG_ALB --ip-permissions "IpProtocol=tcp,FromPort=80,ToPort=80,IpRanges=[{CidrIp=0.0.0.0/0}]" "IpProtocol=tcp,FromPort=8080,ToPort=8080,IpRanges=[{CidrIp=0.0.0.0/0}]" --profile TU_PERFIL --region us-east-2
+# Permitir tráfico hacia las tareas solo desde el ALB (8080 y puertos dinámicos)
 aws ec2 authorize-security-group-ingress --group-id SG_TASKS --ip-permissions "IpProtocol=tcp,FromPort=8080,ToPort=8080,UserIdGroupPairs=[{GroupId=SG_ALB}]" "IpProtocol=tcp,FromPort=32768,ToPort=65535,UserIdGroupPairs=[{GroupId=SG_ALB}]" --profile TU_PERFIL --region us-east-2
 ```
 
@@ -319,6 +348,7 @@ Abre `http://DNS_DEL_ALB/` (**EC2 → Load balancers → ecs-demo-alb → DNS na
 2 *task id* en AZs distintas: es el ALB repartiendo la carga.
 
 ```bash
+# Pedir la información de la tarea que responde (repítelo para ver el balanceo)
 curl http://DNS_DEL_ALB/api/info
 ```
 
@@ -340,38 +370,56 @@ las v1, espera el *deregistration delay*, les envía `SIGTERM` y las para.
 <summary><b>Equivalente en CLI del Lab 2</b> (Bash)</summary>
 
 ```bash
+# Variables comunes: perfil, región y número de cuenta
 P="--profile TU_PERFIL --region us-east-2"; ACC=TU_CUENTA
+# ID de la VPC por defecto
 VPC=$(aws ec2 describe-vpcs --filters Name=isDefault,Values=true --query "Vpcs[0].VpcId" --output text $P)
+# Subredes de la VPC por defecto
 SUBNETS=$(aws ec2 describe-subnets --filters Name=vpc-id,Values=$VPC --query "Subnets[].SubnetId" --output text $P)
+# ID del security group del ALB
 SG_ALB=$(aws ec2 describe-security-groups --filters Name=group-name,Values=ecs-demo-alb --query "SecurityGroups[0].GroupId" --output text $P)
+# ID del security group de las tareas
 SG_TASKS=$(aws ec2 describe-security-groups --filters Name=group-name,Values=ecs-demo-tasks --query "SecurityGroups[0].GroupId" --output text $P)
 
-# Cluster (solo Fargate; para EC2 ver el Lab 3)
+# Crear el cluster (solo Fargate; la capacidad EC2 se añade en el Lab 3)
 aws ecs create-cluster --cluster-name ecs-demo $P
 
 # ALB + target group (ip) + listener :80
+# Crear el ALB público en las subredes de la VPC por defecto
 ALB=$(aws elbv2 create-load-balancer --name ecs-demo-alb --type application --scheme internet-facing --subnets $SUBNETS --security-groups $SG_ALB --query "LoadBalancers[0].LoadBalancerArn" --output text $P)
+# Crear el target group tipo ip para las tareas Fargate (puerto 8080, health check /health)
 TG_IP=$(aws elbv2 create-target-group --name ecs-demo-fargate --protocol HTTP --port 8080 --target-type ip --vpc-id $VPC --health-check-path /health --health-check-interval-seconds 10 --healthy-threshold-count 2 --query "TargetGroups[0].TargetGroupArn" --output text $P)
+# Bajar el deregistration delay a 10 s para que los deploys sean más rápidos
 aws elbv2 modify-target-group-attributes --target-group-arn $TG_IP --attributes Key=deregistration_delay.timeout_seconds,Value=10 $P
+# Crear el listener :80 que envía el tráfico al target group de Fargate
 aws elbv2 create-listener --load-balancer-arn $ALB --protocol HTTP --port 80 --default-actions Type=forward,TargetGroupArn=$TG_IP $P
 
 # Task definition
+# Generar la task definition con tu cuenta y tu región
 sed -e "s/<ACCOUNT_ID>/$ACC/g" -e "s/<REGION>/us-east-2/g" ecs/taskdef-fargate.json > /tmp/td-fargate.json
+# Registrar la task definition (revisión 1)
 aws ecs register-task-definition --cli-input-json file:///tmp/td-fargate.json $P
 
 # Servicio con 2 tareas
+# Pasar las subredes a una lista separada por comas
 SUBNET_CSV=$(echo $SUBNETS | tr ' ' ',')
+# Crear el servicio: 2 tareas Fargate con IP pública, detrás del ALB y con circuit breaker
 aws ecs create-service --cluster ecs-demo --service-name web-fargate --task-definition ecs-demo-fargate --desired-count 2 \
   --capacity-provider-strategy capacityProvider=FARGATE,weight=1 \
   --network-configuration "awsvpcConfiguration={subnets=[$SUBNET_CSV],securityGroups=[$SG_TASKS],assignPublicIp=ENABLED}" \
   --load-balancers "targetGroupArn=$TG_IP,containerName=web,containerPort=8080" --health-check-grace-period-seconds 30 \
   --deployment-configuration "deploymentCircuitBreaker={enable=true,rollback=true},maximumPercent=200,minimumHealthyPercent=100" $P
+# Esperar a que el servicio quede estable
 aws ecs wait services-stable --cluster ecs-demo --services web-fargate $P
+# Mostrar el DNS del ALB para abrirlo en el navegador
 aws elbv2 describe-load-balancers --load-balancer-arns $ALB --query "LoadBalancers[0].DNSName" --output text $P
 
 # Rolling deploy a v2
+# Copiar la task definition cambiando la imagen a v2
 sed "s/ecs-demo-app:v1/ecs-demo-app:v2/" /tmp/td-fargate.json > /tmp/td-fargate-v2.json
+# Registrar la nueva revisión
 aws ecs register-task-definition --cli-input-json file:///tmp/td-fargate-v2.json $P
+# Actualizar el servicio a la última revisión (empieza el rolling deploy)
 aws ecs update-service --cluster ecs-demo --service web-fargate --task-definition ecs-demo-fargate $P
 ```
 </details>
@@ -423,35 +471,52 @@ En **Target groups → ecs-demo-ec2 → Targets** aparece la instancia con un pu
 
 ```bash
 # Rol e instance profile para las instancias ECS
+# Crear el rol que asumen las instancias EC2
 aws iam create-role --role-name ecsInstanceRole --assume-role-policy-document '{"Version":"2012-10-17","Statement":[{"Effect":"Allow","Principal":{"Service":"ec2.amazonaws.com"},"Action":"sts:AssumeRole"}]}' $P
+# Darle la política que permite al agente de ECS registrar la instancia en el cluster
 aws iam attach-role-policy --role-name ecsInstanceRole --policy-arn arn:aws:iam::aws:policy/service-role/AmazonEC2ContainerServiceforEC2Role $P
+# Crear el instance profile (lo que se asocia a la instancia)
 aws iam create-instance-profile --instance-profile-name ecsInstanceRole $P
+# Meter el rol dentro del instance profile
 aws iam add-role-to-instance-profile --instance-profile-name ecsInstanceRole --role-name ecsInstanceRole $P
 
 # Launch template: AMI ECS AL2023 (vía SSM), t3.micro, user data que une la instancia al cluster
+# User data en base64: le dice al agente de ECS a qué cluster unirse
 UD=$(printf '#!/bin/bash\necho ECS_CLUSTER=ecs-demo >> /etc/ecs/ecs.config\n' | base64 -w0)
+# Escribir la configuración del launch template
 cat > /tmp/lt.json <<EOF
 {"ImageId":"resolve:ssm:/aws/service/ecs/optimized-ami/amazon-linux-2023/recommended/image_id","InstanceType":"t3.micro",
  "IamInstanceProfile":{"Name":"ecsInstanceRole"},"UserData":"$UD","MetadataOptions":{"HttpTokens":"required"},
  "NetworkInterfaces":[{"DeviceIndex":0,"AssociatePublicIpAddress":true,"Groups":["$SG_TASKS"]}],
  "TagSpecifications":[{"ResourceType":"instance","Tags":[{"Key":"Name","Value":"ecs-demo-ec2"}]}]}
 EOF
+# Crear el launch template
 aws ec2 create-launch-template --launch-template-name ecs-demo-lt --launch-template-data file:///tmp/lt.json $P
+# Crear el Auto Scaling group: mínimo 0, máximo 1, 1 instancia deseada
 aws autoscaling create-auto-scaling-group --auto-scaling-group-name ecs-demo-asg --launch-template "LaunchTemplateName=ecs-demo-lt,Version=\$Latest" --min-size 0 --max-size 1 --desired-capacity 1 --vpc-zone-identifier "$SUBNET_CSV" $P
+# Guardar el ARN del ASG
 ASG_ARN=$(aws autoscaling describe-auto-scaling-groups --auto-scaling-group-names ecs-demo-asg --query "AutoScalingGroups[0].AutoScalingGroupARN" --output text $P)
 
 # Capacity provider (¡el nombre NO puede empezar por "ecs", "aws" ni "fargate"!)
+# Crear el capacity provider asociado al ASG, con managed scaling
 aws ecs create-capacity-provider --name demo-ec2-cp --auto-scaling-group-provider "autoScalingGroupArn=$ASG_ARN,managedScaling={status=ENABLED,targetCapacity=100},managedTerminationProtection=DISABLED" $P
+# Asociar los capacity providers FARGATE y demo-ec2-cp al cluster
 aws ecs put-cluster-capacity-providers --cluster ecs-demo --capacity-providers FARGATE demo-ec2-cp --default-capacity-provider-strategy capacityProvider=FARGATE,weight=1 $P
 
 # Target group (instance) + listener :8080
+# Crear el target group tipo instance para las tareas EC2
 TG_INST=$(aws elbv2 create-target-group --name ecs-demo-ec2 --protocol HTTP --port 80 --target-type instance --vpc-id $VPC --health-check-path /health --health-check-interval-seconds 10 --healthy-threshold-count 2 --query "TargetGroups[0].TargetGroupArn" --output text $P)
+# Crear el listener :8080 en el mismo ALB
 aws elbv2 create-listener --load-balancer-arn $ALB --protocol HTTP --port 8080 --default-actions Type=forward,TargetGroupArn=$TG_INST $P
 
 # Task definition + servicio
+# Generar la task definition de EC2 con tu cuenta y tu región
 sed -e "s/<ACCOUNT_ID>/$ACC/g" -e "s/<REGION>/us-east-2/g" ecs/taskdef-ec2.json > /tmp/td-ec2.json
+# Registrar la task definition
 aws ecs register-task-definition --cli-input-json file:///tmp/td-ec2.json $P
-aws ecs list-container-instances --cluster ecs-demo $P   # espera a que aparezca la instancia (~3-4 min)
+# Comprobar que la instancia ya está registrada en el cluster (tarda ~3-4 min)
+aws ecs list-container-instances --cluster ecs-demo $P
+# Crear el servicio web-ec2 con 1 tarea en el capacity provider del ASG
 aws ecs create-service --cluster ecs-demo --service-name web-ec2 --task-definition ecs-demo-ec2 --desired-count 1 \
   --capacity-provider-strategy capacityProvider=demo-ec2-cp,weight=1 \
   --load-balancers "targetGroupArn=$TG_INST,containerName=web,containerPort=8080" --health-check-grace-period-seconds 30 \
@@ -481,8 +546,11 @@ aws ecs create-service --cluster ecs-demo --service-name web-ec2 --task-definiti
 Fargate con **ALB + HTTPS + URL pública + autoscaling + logs**. No tiene costo extra: pagas el Fargate y el ALB que crea.
 
 ```bash
+# Crear el rol de infraestructura con el que ECS crea el ALB, los SG y el autoscaling
 aws iam create-role --role-name ecsInfrastructureRoleForExpressServices --assume-role-policy-document "{\"Version\":\"2012-10-17\",\"Statement\":[{\"Effect\":\"Allow\",\"Principal\":{\"Service\":\"ecs.amazonaws.com\"},\"Action\":\"sts:AssumeRole\"}]}" --profile TU_PERFIL --region us-east-2
+# Darle la política gestionada de Express Mode
 aws iam attach-role-policy --role-name ecsInfrastructureRoleForExpressServices --policy-arn arn:aws:iam::aws:policy/service-role/AmazonECSInfrastructureRoleforExpressGatewayServices --profile TU_PERFIL --region us-east-2
+# Crear el servicio Express con la imagen v2 (0,25 vCPU y 0,5 GB)
 aws ecs create-express-gateway-service --cluster ecs-demo --service-name web-express --execution-role-arn arn:aws:iam::TU_CUENTA:role/ecsTaskExecutionRole --infrastructure-role-arn arn:aws:iam::TU_CUENTA:role/ecsInfrastructureRoleForExpressServices --primary-container "image=TU_CUENTA.dkr.ecr.us-east-2.amazonaws.com/ecs-demo-app:v2,containerPort=8080" --health-check-path /health --cpu 256 --memory 512 --profile TU_PERFIL --region us-east-2
 ```
 
@@ -495,6 +563,7 @@ aws ecs create-express-gateway-service --cluster ecs-demo --service-name web-exp
 Para borrarlo (tarda otros ~4-5 minutos y elimina el ALB que creó):
 
 ```bash
+# Borrar el servicio Express y la infraestructura que creó
 aws ecs delete-express-gateway-service --service-arn arn:aws:ecs:us-east-2:TU_CUENTA:service/ecs-demo/web-express --profile TU_PERFIL --region us-east-2
 ```
 
@@ -520,22 +589,35 @@ El orden importa: **servicios → capacidad → cluster → ALB → resto**.
 <summary><b>Limpieza por CLI</b> (Bash)</summary>
 
 ```bash
+# Variables comunes
 P="--profile TU_PERFIL --region us-east-2"
+# Borrar los dos servicios (force: no espera a bajar a 0 tareas)
 for s in web-fargate web-ec2; do aws ecs delete-service --cluster ecs-demo --service $s --force $P; done
+# Esperar a que queden inactivos
 aws ecs wait services-inactive --cluster ecs-demo --services web-fargate web-ec2 $P
 # Solo si creaste la capacidad EC2 por CLI:
+# Quitar los capacity providers del cluster
 aws ecs put-cluster-capacity-providers --cluster ecs-demo --capacity-providers [] --default-capacity-provider-strategy [] $P
+# Borrar el capacity provider
 aws ecs delete-capacity-provider --capacity-provider demo-ec2-cp $P
+# Borrar el ASG y terminar su instancia
 aws autoscaling delete-auto-scaling-group --auto-scaling-group-name ecs-demo-asg --force-delete $P
+# Borrar el launch template
 aws ec2 delete-launch-template --launch-template-name ecs-demo-lt $P
 # ALB, target groups, cluster, ECR, logs
+# Obtener el ARN del ALB
 ALB=$(aws elbv2 describe-load-balancers --names ecs-demo-alb --query "LoadBalancers[0].LoadBalancerArn" --output text $P)
+# Borrar el ALB y esperar 20 s a que libere los target groups
 aws elbv2 delete-load-balancer --load-balancer-arn $ALB $P && sleep 20
+# Borrar los dos target groups
 for tg in ecs-demo-fargate ecs-demo-ec2; do aws elbv2 delete-target-group --target-group-arn $(aws elbv2 describe-target-groups --names $tg --query "TargetGroups[0].TargetGroupArn" --output text $P) $P; done
+# Borrar el cluster
 aws ecs delete-cluster --cluster ecs-demo $P
+# Borrar el repositorio de ECR con todas sus imágenes
 aws ecr delete-repository --repository-name ecs-demo-app --force $P
+# Borrar el log group
 aws logs delete-log-group --log-group-name /ecs/ecs-demo-app $P
-# Security groups (cuando la instancia EC2 ya terminó)
+# Borrar los security groups (cuando la instancia EC2 ya terminó)
 for sg in ecs-demo-tasks ecs-demo-alb; do aws ec2 delete-security-group --group-id $(aws ec2 describe-security-groups --filters Name=group-name,Values=$sg --query "SecurityGroups[0].GroupId" --output text $P) $P; done
 ```
 </details>
@@ -543,9 +625,13 @@ for sg in ecs-demo-tasks ecs-demo-alb; do aws ec2 delete-security-group --group-
 **Verifica que no quede nada que cobre:**
 
 ```bash
+# Clusters de ECS
 aws ecs list-clusters --profile TU_PERFIL --region us-east-2
+# Load balancers
 aws elbv2 describe-load-balancers --query "LoadBalancers[].LoadBalancerName" --profile TU_PERFIL --region us-east-2
+# Instancias EC2 en ejecución
 aws ec2 describe-instances --filters Name=instance-state-name,Values=pending,running --query "Reservations[].Instances[].InstanceId" --profile TU_PERFIL --region us-east-2
+# Repositorios de ECR
 aws ecr describe-repositories --query "repositories[].repositoryName" --profile TU_PERFIL --region us-east-2
 ```
 
