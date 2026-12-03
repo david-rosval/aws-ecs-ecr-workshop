@@ -237,10 +237,16 @@ O en la consola: **ECR → Private registry → Repositories → ecs-demo-app �
 
 ## Lab 2 – ECS con Fargate
 
-### 2.1 Preparación (CLI, una sola vez)
+### 2.1 Preparación (una sola vez)
 
 **Rol de ejecución de tareas.** Lo usa el *agente de ECS* para descargar la imagen de ECR y escribir logs.
 No es el rol que usa **tu código**; ese es el *task role*.
+
+**Por consola:** **IAM → Roles → Create role** → *Trusted entity*: **AWS service** → *Service or use case*:
+**Elastic Container Service** → **Elastic Container Service Task** → *Next* → marca la política
+**`AmazonECSTaskExecutionRolePolicy`** → *Next* → nombre **`ecsTaskExecutionRole`** → *Create role*.
+
+**Por CLI:**
 
 ```bash
 # Crear el rol que ECS (ecs-tasks) asume para arrancar tus tareas
@@ -253,6 +259,11 @@ aws iam attach-role-policy --role-name ecsTaskExecutionRole --policy-arn arn:aws
 
 **Log group con retención de 1 día.** La política del rol de ejecución no permite crear log groups, así que lo creamos antes:
 
+**Por consola:** **CloudWatch → Logs → Log groups → Create log group** → nombre **`/ecs/ecs-demo-app`**,
+*Retention setting*: **1 day** → *Create*.
+
+**Por CLI:**
+
 ```bash
 # Crear el log group donde irán los logs de los contenedores
 aws logs create-log-group --log-group-name /ecs/ecs-demo-app --profile TU_PERFIL --region us-east-2
@@ -264,6 +275,24 @@ aws logs put-retention-policy --log-group-name /ecs/ecs-demo-app --retention-in-
 
 - `ecs-demo-alb`: abierto a Internet en los puertos 80 y 8080.
 - `ecs-demo-tasks`: **solo** acepta tráfico desde el ALB, en el puerto 8080 (Fargate) y en el rango dinámico 32768–65535 (EC2).
+
+> ⚠️ **No te saltes las reglas de entrada de `ecs-demo-tasks`.** Sin ellas el ALB no llega a las tareas: los health
+> checks fallan por *timeout*, ECS reemplaza las tareas en bucle y el navegador muestra **`502 Bad Gateway`**.
+
+**Por consola** (**EC2 → Security groups → Create security group**, VPC por defecto en los dos):
+
+1. Nombre **`ecs-demo-alb`**, descripción `ALB ecs-demo`. *Inbound rules* → *Add rule*:
+   - **HTTP**, puerto 80, *Source*: **Anywhere-IPv4** (`0.0.0.0/0`).
+   - **Custom TCP**, puerto **8080**, *Source*: **Anywhere-IPv4**.
+
+   Deja las *Outbound rules* por defecto (todo permitido) → *Create security group*.
+2. Nombre **`ecs-demo-tasks`**, descripción `Tareas y EC2 de ecs-demo`. *Inbound rules* → *Add rule*:
+   - **Custom TCP**, puerto **8080**, *Source*: **Custom** → elige el security group **`ecs-demo-alb`** (`sg-…`).
+   - **Custom TCP**, puertos **32768-65535**, *Source*: **Custom** → **`ecs-demo-alb`**.
+
+   *Create security group*. Comprueba en la pestaña **Inbound rules** que aparecen las 2 reglas.
+
+**Por CLI:**
 
 ```bash
 # Obtener el ID de la VPC por defecto (TU_VPC)
@@ -322,6 +351,9 @@ Usamos **un solo ALB** para los dos servicios: el puerto 80 va a Fargate y el 80
 1. **EC2 → Target groups → Create target group**:
    - **Target type: IP addresses**, nombre `ecs-demo-fargate`, HTTP puerto **8080**, VPC por defecto.
    - **Health check path: `/health`**.
+   - *Advanced health check settings*: **Healthy threshold 2** e **Interval 10** segundos. Con los valores por
+     defecto (5 y 30 s) cada tarea nueva tarda ~2,5 min en recibir tráfico; así tarda ~20 s y el *rolling deploy*
+     se ve rápido en clase.
    - En *Register targets* **no** registres nada: ECS lo hará solo.
 2. **EC2 → Load balancers → Create → Application Load Balancer**:
    - Nombre `ecs-demo-alb`, *Internet-facing*, IPv4, VPC por defecto con todas las AZ.
@@ -454,7 +486,8 @@ Crea otra task definition con JSON usando [`ecs/taskdef-ec2.json`](ecs/taskdef-e
 ### 3.3 Target group, listener y servicio
 
 1. **EC2 → Target groups → Create**: **Target type: Instances**, nombre `ecs-demo-ec2`, HTTP 80 (ECS registrará el puerto
-   real), health check `/health`. No registres nada.
+   real), health check `/health`, *Advanced health check settings*: **Healthy threshold 2**, **Interval 10** s.
+   No registres nada.
 2. **EC2 → Load balancers → ecs-demo-alb → Listeners → Add listener**: **HTTP:8080 → `ecs-demo-ec2`**.
 3. **ECS → ecs-demo → Services → Create**:
    - Capacity provider strategy → el del **ASG** (`Infra-ECS-Cluster-…` o el nombre que le diste).
@@ -665,6 +698,8 @@ Docker Desktop debe estar **corriendo** (*Engine running*). Evita rutas con espa
 | `The specified capacity provider name is invalid` | El nombre no puede empezar por `ecs`, `aws` ni `fargate` |
 | La instancia no aparece en el cluster | Espera 3-4 min. Revisa que el user data tenga `ECS_CLUSTER=ecs-demo`, el rol `ecsInstanceRole` y una IP pública |
 | Tarea EC2 en `PENDING` para siempre | No cabe en la instancia (memoria o CPU) o no hay instancias. Revisa **Container instances** y los eventos del servicio |
+| `502 Bad Gateway` en el navegador y targets `unhealthy` con `Request timed out` | `ecs-demo-tasks` no tiene las reglas de entrada desde `ecs-demo-alb` (puertos 8080 y 32768-65535). Añádelas ([2.1](#21-preparación-una-sola-vez)); ECS reemplazará las tareas solo |
+| `503 Service Temporarily Unavailable` | El target group no tiene ningún target sano todavía. Espera a que las tareas pasen a `healthy` (**Target groups → Targets**) |
 | Target `unhealthy` en el ALB | El security group de las tareas no permite el puerto desde el SG del ALB, o `/health` no responde |
 | En ECR salen imágenes "sin tag" y el escaneo vacío | Las subiste sin `--provenance=false` (*image index* con attestations) |
 | `tag invalid: … already exists … immutable` | El repo es `IMMUTABLE`: usa un tag nuevo (`v3`) |
